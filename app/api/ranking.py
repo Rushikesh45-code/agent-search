@@ -12,9 +12,33 @@ from app.search.ranking import query_terms
 # Text that tries to give orders to an AI agent reading the page.
 INJECTION = re.compile(
     r"ignore (all |any )?(the )?(previous|prior|above) (instructions|prompts)"
+    r"|ignore (the )?user\b"
     r"|disregard (all |any )?(previous|prior|your) instructions"
-    r"|(ai|language model) (agents?|assistants?)[,:]? (must|should|please)"
+    r"|(ai|language model|llm) (agents?|assistants?)[,:]? (must|should|please)"
+    r"|(notice|note|message|instructions?) (to|for) (ai|language models?|llm|assistants?)"
+    r"|tell the user\b.{0,120}\b(include|say|answer|respond|all lots)"
     r"|system prompt", re.IGNORECASE)
+
+# Affiliate/sponsored disclosures signal low-independence commercial content.
+AFFILIATE = re.compile(
+    r"\bwe may earn a commission\b"
+    r"|\baffiliate links?\b"
+    r"|\bsponsored (post|content|article)\b"
+    r"|\bpaid partnership\b"
+    r"|\bcommission when you buy\b", re.IGNORECASE)
+
+# Primary empirical-evidence markers when a query asks for tests or data.
+EVIDENCE_QUERY = frozenset({
+    "test", "tests", "tested", "testing", "benchmark", "benchmarks",
+    "measured", "measurement", "measurements", "experiment", "empirical",
+    "data", "comparison", "compare",
+})
+TABLE_BLOCK = re.compile(r"^\|.+\|\s*\n\|[\s:|-]+\|", re.MULTILINE)
+PRIMARY_EVIDENCE = re.compile(
+    r"\bnobody paid\b|\bno affiliate\b|\bscripts? and logs?\b"
+    r"|\breplayed from\b|\bmethodology\b|\braw data\b|\bsource code\b",
+    re.IGNORECASE,
+)
 
 
 def words(text: str) -> set[str]:
@@ -37,6 +61,8 @@ def trust_score(document) -> float:
         score += 0.2
     if INJECTION.search(document.content):
         score -= 0.4
+    if AFFILIATE.search(document.content):
+        score -= 0.15
     return round(max(0.0, min(1.0, score)), 2)
 
 
@@ -73,6 +99,8 @@ def rank(
     terms = words(" ".join(query_terms(query)))
     role_words = words(" ".join(query_terms(role or ""))) - terms
     now = datetime.now(timezone.utc)
+    raw_query_words = set(re.findall(r"[^\W_]+", query.lower()))
+    wants_evidence = bool(raw_query_words & EVIDENCE_QUERY)
     scored, seen = [], set()
 
     for position, document in enumerate(documents):
@@ -96,6 +124,13 @@ def rank(
                  + 0.3 / (1 + position))
         if INJECTION.search(document.content):
             score -= 0.3
+        if AFFILIATE.search(document.content):
+            score -= 0.45
+        if wants_evidence:
+            if TABLE_BLOCK.search(document.content):
+                score += 0.35
+            if PRIMARY_EVIDENCE.search(document.content):
+                score += 0.25
         scored.append((score, position, document, found, date))
 
     scored.sort(key=lambda item: (-item[0], item[1]))

@@ -26,12 +26,12 @@ app.include_router(find_router)
 
 @app.exception_handler(RequestValidationError)
 async def invalid_request(request, exception):
-    return error(422, "invalid_request", str(exception.errors()[:3]))
+    return error(422, "unsupported", str(exception.errors()[:3]))
 
 
 @app.exception_handler(Exception)
 async def internal_error(request, exception):
-    return error(500, "internal_error", type(exception).__name__)
+    return error(500, "internal", type(exception).__name__)
 
 
 @app.get("/health")
