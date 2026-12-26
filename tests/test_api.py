@@ -108,3 +108,9 @@ def test_outline_shows_the_passage_that_answers(client):
         del PAGES["/long"]
     assert "eleven weeks" in outline[0]["title"]
     assert all(item["kind"] != "mixed" for item in outline)
+
+
+def test_malformed_addresses_do_not_crash(client):
+    assert find(client, source={"search_url": "http://[bad"}) == []
+    reply = client.post("/inspect", json={"url": "http://[bad", "query": "x"})
+    assert reply.status_code == 404

@@ -45,7 +45,7 @@ def indexed_documents(query: str) -> list:
     found: dict[str, None] = {}
     for attempt in [query] + query_terms(query)[:8]:
         try:
-            hits = search_documents(attempt[:500], limit=20)
+            hits = search_documents(attempt[:500], limit=50)
         except SearchError:
             continue
         for hit in hits:

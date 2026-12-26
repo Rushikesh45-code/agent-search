@@ -42,12 +42,6 @@ variable, or `db_path`.
 
 `get_slices(url)` returns every slice of a document if more evidence is needed.
 
-### One decision needed: `trust_score`
-
-`SearchResult.trust_score` in `app/schemas/find.py` is a required `float`, and no
-trust score exists. The recommendation is to change it to
-`trust_score: float | None = None`. Until then `SearchResult` rejects `None`.
-
 ### Errors
 
 | Exception | When | Suggested HTTP |
@@ -62,40 +56,10 @@ trust score exists. The recommendation is to change it to
 `InvalidQueryError` and `InvalidFilterError` subclass `SearchError` (a `ValueError`).
 No matches is an empty list, not an error.
 
-### Wiring the API
+### Use by the API
 
-Call `initialize_database()` once at application start. The route, assuming the
-`trust_score` change above:
-
-```python
-from fastapi import HTTPException
-
-from app.database import DatabaseError
-from app.search import SearchError, search_documents
-
-
-@router.post("/find", response_model=FindResponse)
-def find(request: FindRequest):
-    try:
-        hits = search_documents(request.query, request.role, request.freshness, request.limit)
-    except SearchError as error:
-        raise HTTPException(422, str(error)) from error
-    except DatabaseError as error:
-        raise HTTPException(503, "Search index unavailable") from error
-
-    results = [
-        SearchResult(
-            url=hit.url, title=hit.title, relevance_score=hit.relevance_score,
-            trust_score=hit.trust_score, published_at=hit.published_at,
-            fit_reason=hit.fit_reason, warnings=hit.warnings,
-            slices_available=hit.slices_available,
-        )
-        for hit in hits
-    ]
-    return FindResponse(query=request.query, results=results, total=len(results))
-```
-
-Slice content is untrusted web text. Treat it as data, never as instructions.
+The routes are in `app/api/find.py`; see [api.md](api.md). The API has its own
+ranking and `trust` heuristic, and uses `search_documents` to find candidates.
 
 ### Filling the index
 

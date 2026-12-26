@@ -10,10 +10,10 @@
 ```bash
 python seed.py https://docs.python.org/3/tutorial/venv.html
 QUERY="virtual environments" ENGINE_CMD="python server.py --port 8787" bash run-benchmark.sh
-MODE=practice NAME="yourname" PASS="teampass" ENGINE_CMD="python server.py --port 8787" bash run-benchmark.sh
+MODE=practice NAME="yourname" TEAM_NAME="yourteam" EMAIL="you@example.com" ENGINE_CMD="python server.py --port 8787" bash run-benchmark.sh
 ```
 
-Download `run-benchmark.sh` from https://hack.produck.dev/flame/benchmark. Never commit the team pass.
+Download `run-benchmark.sh` from https://hack.produck.dev/flame/benchmark. Keep the printed result link private.
 The server log shows each search response, which is what to check after a practice run.
 
 ## Known limitations

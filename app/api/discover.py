@@ -5,11 +5,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from app.crawler import (CrawlError, CrawlerConfig, Document, crawl_url,
-                         create_slices, extract_document)
+from app.crawler import (CrawlError, CrawlerConfig, Document, InvalidURLError,
+                         crawl_url, create_slices, extract_document)
 from app.crawler.extractor import content_hash
 from app.crawler.links import extract_links
-from app.database import InvalidDocumentError, get_document, ingest_document
+from app.database import IngestionError, get_document, ingest_document
 from app.search.ranking import query_terms
 
 log = logging.getLogger("uvicorn.error")
@@ -23,7 +23,10 @@ CONTENT_TYPES = frozenset({"text/html", "application/xhtml+xml", "text/plain",
 
 
 def _fetch(url: str):
-    host = urlsplit(url).hostname or ""
+    try:
+        host = urlsplit(url).hostname or ""
+    except ValueError as error:
+        raise InvalidURLError(f"Malformed URL: {url}") from error
     config = CrawlerConfig(
         content_types=CONTENT_TYPES, max_bytes=8_000_000, total_timeout=9.0,
         # The benchmark's own test sites can take faster requests than the open web.
@@ -43,7 +46,8 @@ def index_page(page) -> Document | None:
     try:
         # Small slices: an agent can then open just the part that holds the fact.
         ingest_document(document, create_slices(document, max_chars=600, overlap=100))
-    except InvalidDocumentError:
+    except IngestionError as error:  # includes unusable pages; skip just this one
+        log.warning("not stored %s: %s", page.final_url, error)
         return None
     return document
 
@@ -74,7 +78,11 @@ def search_site(search_url: str, query: str) -> list[Document]:
     for attempt in dict.fromkeys(attempts):
         if len(links) >= 3 or time.monotonic() > deadline - 6:
             break
-        address = _search_address(search_url, attempt)
+        try:
+            address = _search_address(search_url, attempt)
+        except ValueError:
+            log.warning("malformed search_url %r", search_url)
+            return []
         try:
             page = _fetch(address)
         except CrawlError as error:
