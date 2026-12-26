@@ -21,3 +21,6 @@ data/*.sqlite3
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Official hackathon benchmark runner
+/run-benchmark.sh
