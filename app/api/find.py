@@ -1,5 +1,7 @@
 """The /find, /inspect and /open routes (contract agent-search/1)."""
 
+import logging
+
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
@@ -10,6 +12,7 @@ from app.database import get_slices
 from app.schemas.find import FindRequest, InspectRequest, OpenRequest
 
 router = APIRouter()
+log = logging.getLogger("uvicorn.error")
 
 
 def error(status: int, code: str, message: str) -> JSONResponse:
@@ -44,7 +47,12 @@ def find(request: FindRequest):
     else:
         documents = indexed_documents(request.query)
     age = request.freshness.max_age_days if request.freshness else None
-    return {"results": rank(documents, request.query, request.role, age)}
+    results = rank(documents, request.query, request.role, age)
+    log.info("find query=%r role=%r max_age_days=%r source=%r candidates=%d results=%r",
+             request.query, request.role, age,
+             request.source.search_url if request.source else None,
+             len(documents), [r["url"] for r in results])
+    return {"results": results}
 
 
 @router.post("/inspect")
@@ -62,6 +70,8 @@ def inspect(request: InspectRequest):
         title = f"{item.heading}: {first_line}" if item.heading else first_line
         outline.append({"slice_id": item.slice_id, "kind": item.content_type,
                         "title": title[:150], "tokens": max(1, len(item.content) // 4)})
+    log.info("inspect url=%r query=%r slices=%d first=%r",
+             request.url, request.query, len(outline), [o["title"] for o in outline[:3]])
     return {"outline": outline, "warnings": _warnings(document, document.content)}
 
 
@@ -72,6 +82,7 @@ def open_slice(request: OpenRequest):
         return failure
     for item in get_slices(document.url):
         if item.slice_id == request.slice_id:
+            log.info("open url=%r content=%r", request.url, item.content[:200])
             return {"slice_id": item.slice_id, "kind": item.content_type,
                     "content": item.content, "date": page_date(document),
                     "warnings": _warnings(document, item.content)}
