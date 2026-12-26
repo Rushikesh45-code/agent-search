@@ -105,7 +105,15 @@ def find(request: FindRequest):
         documents = discover.search_site(request.source.search_url, request.query)
         indexed_terms = None
     else:
+        # 1. Discover new open-web URLs when YDC_API_KEY is configured and
+        # crawl/index them locally, 2. query and rank from local SQLite FTS5.
+        discovered, crawled, indexed = discover.discover_and_index(
+            request.query, age, role=request.role
+        )
         documents, indexed_terms = indexed_candidates(request.query)
+        if discovered:
+            log.info("/find web discovery stats: discovered=%d crawled=%d indexed=%d",
+                     discovered, crawled, indexed)
     results = rank(documents, request.query, request.role, age, indexed_terms=indexed_terms)
     payload = {"results": results}
     while results and _json_size(payload) > MAX_FIND_BYTES:
