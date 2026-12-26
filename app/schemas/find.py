@@ -1,36 +1,28 @@
+"""Request models for the agent-search/1 contract. Unknown fields are ignored."""
 
-from typing import Literal
 from pydantic import BaseModel, Field
 
 
+class Freshness(BaseModel):
+    max_age_days: int = Field(gt=0)
+
+
+class Source(BaseModel):
+    search_url: str = Field(max_length=2000)
+
+
 class FindRequest(BaseModel):
-    query: str = Field(min_length=2, max_length=500)
-    role: Literal[
-        "engineering",
-        "security",
-        "sales",
-        "general"
-    ] = "general"
-    freshness: Literal[
-        "latest",
-        "any",
-        "past_year"
-    ] = "any"
-    limit: int = Field(default=10, ge=1, le=50)
+    query: str = Field(min_length=1, max_length=2000)
+    role: str | None = Field(default=None, max_length=1000)
+    freshness: Freshness | None = None
+    source: Source | None = None
 
 
-class SearchResult(BaseModel):
-    url: str
-    title: str
-    relevance_score: float
-    trust_score: float
-    published_at: str | None = None
-    fit_reason: str
-    warnings: list[str] = []
-    slices_available: int = 0
+class InspectRequest(BaseModel):
+    url: str = Field(max_length=2048)
+    query: str = Field(default="", max_length=2000)
 
 
-class FindResponse(BaseModel):
-    query: str
-    results: list[SearchResult]
-    total: int
+class OpenRequest(BaseModel):
+    url: str = Field(max_length=2048)
+    slice_id: str = Field(max_length=100)
