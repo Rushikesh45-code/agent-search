@@ -98,3 +98,13 @@ def test_search_results_on_sibling_benchmark_hosts_are_followed():
     html = f'<a href="{other}">notice</a><a href="https://example.com/x">away</a>'
     assert extract_links(html, f"{SITE}/?q=a") == [(other, "notice")]
     assert extract_links(html, "https://example.org/?q=a") == []
+
+
+def test_outline_shows_the_passage_that_answers(client):
+    PAGES["/long"] = page("Fees", "Nothing to see here. " * 10 + "The deposit limit is eleven weeks.")
+    try:
+        outline = client.post("/inspect", json={"url": f"{SITE}/long", "query": "deposit limit"}).json()["outline"]
+    finally:
+        del PAGES["/long"]
+    assert "eleven weeks" in outline[0]["title"]
+    assert all(item["kind"] != "mixed" for item in outline)

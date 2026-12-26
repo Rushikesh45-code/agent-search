@@ -41,7 +41,8 @@ def index_page(page) -> Document | None:
     else:
         document = extract_document(page.html, page.final_url, retrieved_at=page.retrieved_at)
     try:
-        ingest_document(document, create_slices(document))
+        # Small slices: an agent can then open just the part that holds the fact.
+        ingest_document(document, create_slices(document, max_chars=600, overlap=100))
     except InvalidDocumentError:
         return None
     return document

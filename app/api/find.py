@@ -1,6 +1,7 @@
 """The /find, /inspect and /open routes (contract agent-search/1)."""
 
 import logging
+import re
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
@@ -27,6 +28,18 @@ def _warnings(document, content: str) -> list[str]:
     if not page_date(document):
         warnings.append("The page declares no publication or update date.")
     return warnings
+
+
+def _kind(item) -> str:
+    return "text" if item.content_type == "mixed" else item.content_type
+
+
+def _outline_title(item, terms: set[str]) -> str:
+    """The heading plus the passage that shares the most words with the query."""
+    passages = re.split(r"(?<=[.!?])\s+|\n+", item.content)
+    best = max(passages, key=lambda passage: len(terms & words(passage)))
+    text = " ".join(best.split())
+    return (f"{item.heading}: {text}" if item.heading else text)[:150]
 
 
 def _load(url: str):
@@ -66,10 +79,9 @@ def inspect(request: InspectRequest):
         -len(terms & words(f"{s.heading or ''} {s.content}")), s.position))
     outline = []
     for item in slices[:150]:
-        first_line = " ".join(item.content.split())[:80]
-        title = f"{item.heading}: {first_line}" if item.heading else first_line
-        outline.append({"slice_id": item.slice_id, "kind": item.content_type,
-                        "title": title[:150], "tokens": max(1, len(item.content) // 4)})
+        title = _outline_title(item, terms)
+        outline.append({"slice_id": item.slice_id, "kind": _kind(item),
+                        "title": title, "tokens": max(1, len(item.content) // 4)})
     log.info("inspect url=%r query=%r slices=%d first=%r",
              request.url, request.query, len(outline), [o["title"] for o in outline[:3]])
     return {"outline": outline, "warnings": _warnings(document, document.content)}
@@ -83,7 +95,7 @@ def open_slice(request: OpenRequest):
     for item in get_slices(document.url):
         if item.slice_id == request.slice_id:
             log.info("open url=%r content=%r", request.url, item.content[:200])
-            return {"slice_id": item.slice_id, "kind": item.content_type,
+            return {"slice_id": item.slice_id, "kind": _kind(item),
                     "content": item.content, "date": page_date(document),
                     "warnings": _warnings(document, item.content)}
     return error(404, "not_found", "Unknown slice_id for this URL")
