@@ -24,7 +24,6 @@ from app.crawler.errors import (
 from app.crawler.models import FetchResult
 from app.crawler.robots import RobotsRules, parse_robots
 
-HTML_TYPES = {"text/html", "application/xhtml+xml"}
 REDIRECT_CODES = {301, 302, 303, 307, 308}
 ROBOTS_TTL = 3600
 ROBOTS_MAX_BYTES = 500_000
@@ -167,7 +166,7 @@ def _request(url, config, transport, deadline, max_bytes, interval, html_only):
                     if response.status_code == 200:
                         if html_only:
                             content_type, _ = _content_type(response.headers)
-                            if content_type not in HTML_TYPES:
+                            if content_type not in config.content_types:
                                 raise UnsupportedContentError(
                                     f"Unsupported content type: {content_type or 'missing'}"
                                 )

@@ -16,3 +16,4 @@ class CrawlerConfig:
     min_host_interval: float = 1.0  # seconds between requests to one host
     max_crawl_delay: float = 10.0  # refuse sites asking for a longer delay
     respect_robots: bool = True
+    content_types: frozenset[str] = frozenset({"text/html", "application/xhtml+xml"})
