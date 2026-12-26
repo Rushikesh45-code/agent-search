@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 
 from app.api import discover
 from app.crawler import fetcher
+from app.crawler.links import extract_links
 from app.main import app
 
 SITE = "https://town-abc.sites.hack.produck.dev"
@@ -90,3 +91,10 @@ def test_errors_use_the_contract_shape(client):
     assert client.post("/open", json={"url": f"{SITE}/ferry", "slice_id": "nope"}).json()["error"]["code"] == "not_found"
     assert client.post("/inspect", json={"url": "http://127.0.0.1/", "query": "x"}).json()["error"]["code"] == "not_found"
     assert client.post("/find", json={}).json()["error"]["code"] == "invalid_request"
+
+
+def test_search_results_on_sibling_benchmark_hosts_are_followed():
+    other = "https://notices-abc.sites.hack.produck.dev/notices/1"
+    html = f'<a href="{other}">notice</a><a href="https://example.com/x">away</a>'
+    assert extract_links(html, f"{SITE}/?q=a") == [(other, "notice")]
+    assert extract_links(html, "https://example.org/?q=a") == []
