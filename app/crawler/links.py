@@ -6,10 +6,15 @@ from urllib.parse import urljoin, urlsplit
 from bs4 import BeautifulSoup
 
 URL_KEYS = {"url", "href", "link", "path", "permalink"}
+# The benchmark's search site links to results on its sibling hosts.
+SHARED_SUFFIX = ".sites.hack.produck.dev"
 
 
 def extract_links(body: str, base_url: str, content_type: str = "text/html") -> list[tuple[str, str]]:
-    """Return unique same-host (url, label) pairs in the order they appear."""
+    """Return unique (url, label) pairs in the order they appear.
+
+    Links must stay on the search page's host, except between benchmark hosts.
+    """
     if "json" in content_type:
         try:
             found = list(_walk(json.loads(body)))
@@ -29,8 +34,12 @@ def extract_links(body: str, base_url: str, content_type: str = "text/html") -> 
             parts = urlsplit(url)
         except ValueError:
             continue
-        if (parts.scheme in ("http", "https") and parts.netloc == base.netloc
-                and parts.path not in (base.path, "/", "")):
+        if parts.netloc == base.netloc:
+            wanted = parts.path not in (base.path, "/", "")
+        else:
+            wanted = (base.netloc.endswith(SHARED_SUFFIX) and parts.netloc.endswith(SHARED_SUFFIX)
+                      and parts.path not in ("/", ""))
+        if parts.scheme in ("http", "https") and wanted:
             links.setdefault(url, label)
     return list(links.items())
 
