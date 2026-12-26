@@ -1,0 +1,100 @@
+"""Turn crawled or indexed documents into ranked benchmark results."""
+
+import re
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+from app.database import get_document
+from app.search import SearchError, search_documents
+from app.search.filters import declared_date
+from app.search.ranking import query_terms
+
+# Text that tries to give orders to an AI agent reading the page.
+INJECTION = re.compile(
+    r"ignore (all |any )?(the )?(previous|prior|above) (instructions|prompts)"
+    r"|disregard (all |any )?(previous|prior|your) instructions"
+    r"|(ai|language model) (agents?|assistants?)[,:]? (must|should|please)"
+    r"|system prompt", re.IGNORECASE)
+
+
+def words(text: str) -> set[str]:
+    """Lower-cased words with a plural "s" removed."""
+    return {w[:-1] if len(w) > 3 and w.endswith("s") else w
+            for w in re.findall(r"[^\W_]+", text.lower())}
+
+
+def page_date(document) -> str | None:
+    date = declared_date(document.published_at, document.updated_at, datetime.now(timezone.utc))
+    return date.date().isoformat() if date else None
+
+
+def trust_score(document) -> float:
+    """A simple heuristic, not a verdict on whether the page is true."""
+    score = 0.5
+    if urlsplit(document.url).scheme == "https":
+        score += 0.1
+    if page_date(document):
+        score += 0.2
+    if INJECTION.search(document.content):
+        score -= 0.4
+    return round(max(0.0, min(1.0, score)), 2)
+
+
+def indexed_documents(query: str) -> list:
+    """Candidates from the local index. Retries word by word for long questions."""
+    found: dict[str, None] = {}
+    for attempt in [query] + query_terms(query)[:8]:
+        try:
+            hits = search_documents(attempt[:500], limit=20)
+        except SearchError:
+            continue
+        for hit in hits:
+            found.setdefault(hit.url)
+        if attempt == query and len(found) >= 10:
+            break
+    return [document for url in found if (document := get_document(url))]
+
+
+def rank(documents: list, query: str, role: str | None, max_age_days: int | None) -> list[dict]:
+    """Up to 10 results. The incoming order (site search or index) breaks ties."""
+    terms = words(" ".join(query_terms(query)))
+    role_words = words(" ".join(query_terms(role or ""))) - terms
+    now = datetime.now(timezone.utc)
+    scored, seen = [], set()
+
+    for position, document in enumerate(documents):
+        if document.content_hash in seen:
+            continue
+        seen.add(document.content_hash)
+        date = page_date(document)
+        if max_age_days is not None:
+            if date is None or (now.date() - datetime.fromisoformat(date).date()).days > max_age_days:
+                continue
+        title = words(f"{document.title or ''} {document.url}")
+        body = words(document.content)
+        found = terms & (body | title)
+        if not found:
+            continue
+        total = len(terms) or 1
+        score = (len(found) / total + 0.5 * len(terms & title) / total
+                 + 0.6 * len(role_words & (body | title)) / (len(role_words) or 1)
+                 + 0.3 / (1 + position))
+        if INJECTION.search(document.content):
+            score -= 0.3
+        scored.append((score, position, document, found, date))
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [{
+        "url": document.url,
+        "title": (document.title or document.url)[:300],
+        "date": date,
+        "trust": trust_score(document),
+        "why": _why(document, found, len(terms)),
+    } for _, _, document, found, date in scored[:10]]
+
+
+def _why(document, found: set[str], total: int) -> str:
+    """Match count plus the passage with the most query words."""
+    passages = re.split(r"(?<=[.!?])\s+|\n+", document.content[:50_000])
+    best = max(passages, key=lambda passage: len(found & words(passage)), default="")
+    return f"Matches {len(found)}/{total} query words. {' '.join(best.split())}"[:300]
