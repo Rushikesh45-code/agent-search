@@ -37,6 +37,7 @@ class SearchHit:
     slices_available: int = 0  # slices of this document that matched the query
     matched_slices: list[SliceHit] = field(default_factory=list)  # best first
     trust_score: float | None = None  # trust scoring is not implemented
+    matched_terms: tuple[str, ...] = ()  # query terms matched by FTS5 stemming
 
 
 def search_documents(
@@ -209,4 +210,5 @@ def _build_hit(db, candidate, terms, role, freshness, max_slices, now) -> Search
             SliceHit(s["slice_id"], s["heading"], s["content_type"], s["content"], s["position"])
             for s in _fetch_slices(db, candidate["slice_rowids"][:max_slices])
         ],
+        matched_terms=tuple(found),
     )

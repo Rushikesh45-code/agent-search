@@ -129,3 +129,27 @@ def test_fts_syntax_in_queries_is_harmless(db, query):
 def test_uninitialized_database(tmp_path):
     with pytest.raises(DatabaseNotInitializedError):
         search_documents("linux", db_path=tmp_path / "none.db")
+
+
+def test_python_docs_queries_and_matched_terms(db):
+    add(db, "index", "# Python documentation\n\nWelcome to Python packaging and libraries.",
+        title="Python documentation")
+    add(db, "venv", "# Virtual Environments\n\nPython applications use isolated packages in a library.",
+        title="12. Virtual Environments and Packages")
+
+    python_hits = search(db, "Python", limit=20)
+    assert sorted(names(python_hits)) == ["index", "venv"]
+    assert all(hit.matched_terms == ("python",) for hit in python_hits)
+
+    venv_hits = search(db, "virtual environments", limit=20)
+    assert names(venv_hits) == ["venv"]
+    assert venv_hits[0].matched_terms == ("virtual", "environments")
+
+    multi_hits = search(db, "Python virtual packages", limit=20)
+    assert names(multi_hits)[0] == "venv"
+
+    stemmed_hits = search(db, "documented", limit=20)
+    assert names(stemmed_hits) == ["index"]
+    assert stemmed_hits[0].matched_terms == ("documented",)
+
+    assert search(db, "nonexistentqueryxyz", limit=20) == []
