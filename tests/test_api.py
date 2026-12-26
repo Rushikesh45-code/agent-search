@@ -7,7 +7,9 @@ from fastapi.testclient import TestClient
 from app.api import discover
 from app.crawler import fetcher
 from app.crawler.links import extract_links
+from app.database import ingest_document
 from app.main import app
+from tests.helpers import page as seed_page
 
 SITE = "https://town-abc.sites.hack.produck.dev"
 SEARCH = {"search_url": f"{SITE}/search"}
@@ -98,3 +100,47 @@ def test_search_results_on_sibling_benchmark_hosts_are_followed():
     html = f'<a href="{other}">notice</a><a href="https://example.com/x">away</a>'
     assert extract_links(html, f"{SITE}/?q=a") == [(other, "notice")]
     assert extract_links(html, "https://example.org/?q=a") == []
+
+
+def test_find_seeded_index_including_stemmed_queries(client):
+    assert client.get("/health").json() == {"status": "healthy", "service": "AgentSearch"}
+    docs = [
+        ("https://docs.python.org/3/", "Python 3.15 documentation",
+         "# Python documentation\n\nWelcome to Python packaging and the standard library."),
+        ("https://docs.python.org/3/tutorial/venv.html", "12. Virtual Environments and Packages",
+         "# Virtual Environments\n\nPython applications use packages outside the standard library."),
+    ]
+    for url, title, content in docs:
+        ingest_document(*seed_page(url, content, title=title))
+
+    for query, expected_urls in [
+        ("Python", {"https://docs.python.org/3/", "https://docs.python.org/3/tutorial/venv.html"}),
+        ("virtual environments", {"https://docs.python.org/3/tutorial/venv.html"}),
+        ("Python virtual environments", {"https://docs.python.org/3/tutorial/venv.html",
+                                         "https://docs.python.org/3/"}),
+        ("documented", {"https://docs.python.org/3/"}),
+        ("libraries", {"https://docs.python.org/3/", "https://docs.python.org/3/tutorial/venv.html"}),
+    ]:
+        response = client.post("/find", json={"query": query})
+        assert response.status_code == 200
+        results = response.json()["results"]
+        assert {item["url"] for item in results} == expected_urls
+        for item in results:
+            assert {"url", "title", "date", "trust", "why"} == set(item)
+            assert isinstance(item["title"], str) and item["title"]
+            assert item["date"] is None
+            assert 0 <= item["trust"] <= 1
+            assert isinstance(item["why"], str) and item["why"]
+
+    no_match = client.post("/find", json={"query": "nonexistentqueryxyz"})
+    assert no_match.status_code == 200
+    assert no_match.json() == {"results": []}
+
+    url = "https://docs.python.org/3/tutorial/venv.html"
+    inspect_res = client.post("/inspect", json={"url": url, "query": "virtual environments"})
+    assert inspect_res.status_code == 200
+    outline = inspect_res.json()["outline"]
+    assert outline
+    open_res = client.post("/open", json={"url": url, "slice_id": outline[0]["slice_id"]})
+    assert open_res.status_code == 200
+    assert open_res.json()["slice_id"] == outline[0]["slice_id"]

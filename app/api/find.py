@@ -4,7 +4,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from app.api import discover
-from app.api.ranking import INJECTION, indexed_documents, page_date, rank, words
+from app.api.ranking import INJECTION, indexed_candidates, page_date, rank, words
 from app.crawler import CrawlError
 from app.database import get_slices
 from app.schemas.find import FindRequest, InspectRequest, OpenRequest
@@ -41,10 +41,12 @@ def _load(url: str):
 def find(request: FindRequest):
     if request.source:
         documents = discover.search_site(request.source.search_url, request.query)
+        indexed_terms = None
     else:
-        documents = indexed_documents(request.query)
+        documents, indexed_terms = indexed_candidates(request.query)
     age = request.freshness.max_age_days if request.freshness else None
-    return {"results": rank(documents, request.query, request.role, age)}
+    return {"results": rank(documents, request.query, request.role, age,
+                            indexed_terms=indexed_terms)}
 
 
 @router.post("/inspect")

@@ -40,22 +40,35 @@ def trust_score(document) -> float:
     return round(max(0.0, min(1.0, score)), 2)
 
 
-def indexed_documents(query: str) -> list:
-    """Candidates from the local index. Retries word by word for long questions."""
-    found: dict[str, None] = {}
+def indexed_candidates(query: str) -> tuple[list, dict[str, set[str]]]:
+    """Candidates from the local index plus the query terms FTS5 matched per URL."""
+    matched_by_url: dict[str, set[str]] = {}
     for attempt in [query] + query_terms(query)[:8]:
         try:
             hits = search_documents(attempt[:500], limit=20)
         except SearchError:
             continue
         for hit in hits:
-            found.setdefault(hit.url)
-        if attempt == query and len(found) >= 10:
+            matched_by_url.setdefault(hit.url, set()).update(words(" ".join(hit.matched_terms)))
+        if attempt == query and len(matched_by_url) >= 10:
             break
-    return [document for url in found if (document := get_document(url))]
+    documents = [document for url in matched_by_url if (document := get_document(url))]
+    return documents, matched_by_url
 
 
-def rank(documents: list, query: str, role: str | None, max_age_days: int | None) -> list[dict]:
+def indexed_documents(query: str) -> list:
+    """Candidates from the local index. Retries word by word for long questions."""
+    return indexed_candidates(query)[0]
+
+
+def rank(
+    documents: list,
+    query: str,
+    role: str | None,
+    max_age_days: int | None,
+    *,
+    indexed_terms: dict[str, set[str]] | None = None,
+) -> list[dict]:
     """Up to 10 results. The incoming order (site search or index) breaks ties."""
     terms = words(" ".join(query_terms(query)))
     role_words = words(" ".join(query_terms(role or ""))) - terms
@@ -73,6 +86,8 @@ def rank(documents: list, query: str, role: str | None, max_age_days: int | None
         title = words(f"{document.title or ''} {document.url}")
         body = words(document.content)
         found = terms & (body | title)
+        if indexed_terms:
+            found |= terms & indexed_terms.get(document.url, set())
         if not found:
             continue
         total = len(terms) or 1
