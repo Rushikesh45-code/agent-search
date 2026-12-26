@@ -39,19 +39,25 @@ def crawl_url(
     url: str,
     config: CrawlerConfig | None = None,
     transport: httpx.BaseTransport | None = None,
+    *,
+    deadline: float | None = None,
 ) -> FetchResult:
-    """Fetch one HTML page. Raises a CrawlError subclass on any failure.
+    """Fetch one page. Raises a CrawlError subclass on any failure.
 
     `transport` exists for tests; leave it as None in application code.
+    `deadline` is an optional monotonic timestamp to share a budget across calls.
     """
     config = config or CrawlerConfig()
-    deadline = time.monotonic() + config.total_timeout
+    own_deadline = time.monotonic() + config.total_timeout
+    effective_deadline = min(own_deadline, deadline) if deadline is not None else own_deadline
     current = _parse_url(url, config)
 
     for _ in range(config.max_redirects + 1):
+        if time.monotonic() >= effective_deadline:
+            raise FetchTimeoutError(f"Total time budget exceeded for {url}")
         delay = None
         if config.respect_robots:
-            rules = _robots_for(current, config, transport, deadline)
+            rules = _robots_for(current, config, transport, effective_deadline)
             if not rules.allows(current.raw_path.decode("ascii")):
                 raise RobotsDisallowedError(f"robots.txt disallows {current}")
             delay = rules.crawl_delay
@@ -59,7 +65,7 @@ def crawl_url(
             raise RobotsDisallowedError(f"{current.host} asks for a {delay}s crawl delay")
 
         status, headers, body = _request(
-            current, config, transport, deadline, config.max_bytes,
+            current, config, transport, effective_deadline, config.max_bytes,
             interval=max(config.min_host_interval, delay or 0), html_only=True,
         )
         if status in REDIRECT_CODES:
@@ -69,13 +75,15 @@ def crawl_url(
             raise HTTPStatusError(status, str(current))
 
         content_type, charset = _content_type(headers)
+        is_pdf = content_type == "application/pdf"
         return FetchResult(
             url=url,
             final_url=str(current),
             status_code=status,
             content_type=content_type,
-            html=_decode(body, charset),
+            html="" if is_pdf else _decode(body, charset),
             retrieved_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            raw_bytes=body if (is_pdf or content_type in ("application/xml", "text/xml")) else b"",
         )
 
     raise FetchError(f"More than {config.max_redirects} redirects for {url}")
@@ -138,24 +146,30 @@ def _request(url, config, transport, deadline, max_bytes, interval, html_only):
     """One request, no redirects. Returns (status, headers, body)."""
     host = url.raw_host.decode("ascii")
     addresses = _resolve_public(host, url.port or (443 if url.scheme == "https" else 80))
+    # Reserve rate-limit slot before issuing the request so failed or timed-out
+    # attempts do not trigger rapid bursts against the same host.
     _wait_for_turn(host, interval, deadline)
-    timeout = httpx.Timeout(config.read_timeout, connect=config.connect_timeout)
     headers = {
         "Host": url.netloc.decode("ascii"),
         "User-Agent": config.user_agent,
-        "Accept": "text/html,application/xhtml+xml",
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,text/xml;q=0.9,application/pdf;q=0.8,*/*;q=0.5",
         "Accept-Encoding": "identity",
     }
     last_error: Exception | None = None
 
     for address in addresses:
-        if time.monotonic() >= deadline:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
             raise FetchTimeoutError(f"Total time budget exceeded for {url}")
+        call_timeout = httpx.Timeout(
+            min(config.read_timeout, remaining),
+            connect=min(config.connect_timeout, remaining),
+        )
         try:
             # Connect to the address we just validated, so a second DNS lookup
             # cannot swap in a private one. TLS still verifies the real host.
             # trust_env=False: an env proxy would do its own DNS lookup.
-            with httpx.Client(transport=transport, timeout=timeout, trust_env=False) as client:
+            with httpx.Client(transport=transport, timeout=call_timeout, trust_env=False) as client:
                 with client.stream(
                     "GET",
                     url.copy_with(host=address),

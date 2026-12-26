@@ -11,6 +11,7 @@ class FetchResult:
     content_type: str
     html: str
     retrieved_at: str  # ISO 8601, UTC
+    raw_bytes: bytes = b""  # preserved for binary types (e.g. application/pdf)
 
     def to_dict(self) -> dict:
         return asdict(self)
